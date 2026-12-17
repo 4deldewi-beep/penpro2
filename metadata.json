@@ -1,0 +1,6 @@
+{
+  "name": "Judul Pertunjukkan",
+  "description": "Interactive seat reservation and digital e-ticket booking for Judul Pertunjukkan in Korean on December 01-02, 2026.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

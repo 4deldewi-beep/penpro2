@@ -1,0 +1,58 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isValidSeatStatus(status) {
+      return status in ['available', 'locked', 'sold'];
+    }
+
+    // Public seat availability: anyone can read status, no PII stored here.
+    // Atomic locks and bookings must validate transitions and 2-seat cap.
+    match /events/{eventId}/seats/{seatId} {
+      allow read: if true;
+
+      // Prevent arbitrary tampering: lock transitions require valid expiry window (<= 10 min)
+      allow update: if isValidSeatStatus(request.resource.data.status)
+        && request.resource.data.keys().hasOnly([
+          'id', 'row', 'number', 'zone', 'price', 'status', 'lockedByHash', 'lockExpiresAt', 'bookingCode'
+        ])
+        && (
+          // Locking an available or expired seat
+          (
+            request.resource.data.status == 'locked'
+            && (resource.data.status == 'available' || resource.data.lockExpiresAt <= request.time.toMillis())
+            && request.resource.data.lockExpiresAt <= request.time.toMillis() + 600000
+          )
+          // Releasing own lock
+          || (
+            request.resource.data.status == 'available'
+            && resource.data.status == 'locked'
+            && request.resource.data.lockedByHash == null
+          )
+          // Finalizing a valid active lock into sold
+          || (
+            request.resource.data.status == 'sold'
+            && resource.data.status == 'locked'
+            && resource.data.lockExpiresAt > request.time.toMillis()
+            && request.resource.data.bookingCode is string
+          )
+        );
+    }
+
+    // Public ticket verification lookup (no NIK/Student ID, email, or WhatsApp exposed)
+    match /events/{eventId}/tickets_public/{bookingCode} {
+      allow get: if true;
+      allow list: if false; // Block full collection scraping
+      allow create: if request.resource.data.seatIds.size() >= 1
+        && request.resource.data.seatIds.size() <= 2
+        && !request.resource.data.keys().hasAny(['identityNumber', 'nik', 'email', 'whatsapp']);
+    }
+
+    // Sensitive buyer PII (NIK/Student ID hash, contact details): write-only from client,
+    // readable only by verified admin backend service.
+    match /events/{eventId}/bookings_private/{bookingCode} {
+      allow read, list: if false;
+      allow create: if request.resource.data.identityHash is string
+        && request.resource.data.maskedIdentityRef is string;
+    }
+  }
+}
